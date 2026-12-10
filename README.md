@@ -1,105 +1,86 @@
 # 物资通 StockFlow
 
-按 [系统设计](documents/design/SDD.md) 和 [酒水箱码规则](documents/design/alcohol-flow.md) 实现的单仓库共享库存 MVP。后端是 FastAPI + 服务器本地 SQLite，移动端是 uni-app + Vue 3 + TypeScript。管理员维护物资、供应商、用户及扫码匹配规则。登录用户可以记录出入库、关联原单退库和库存调整，并查询库存与单据历史。扫码用于识别原始文本并匹配规则。
+物资通是一套面向单仓库的烟草和酒水库存管理系统。工作人员可以扫码登记采购入库、领用出库、关联退库和库存调整，查询结存与单据，并导出 Excel。管理员在工作台的「管理中心」维护物资、供应商、子公司、用户和扫码规则。
 
-## 项目目录
+客户端使用 uni-app、Vue 3 和 TypeScript，支持 H5、微信小程序与 Android/iOS App。后端使用 FastAPI 和 SQLite，为已登录用户提供同一套库存数据。
 
-```text
-backend/app/          FastAPI、认证、SQLite、单据事务
-backend/tests/        临时数据库自动化测试
-backend/scripts/      SQLite 一致性备份
-frontend/src/pages/   登录、工作台、业务办理、出入库、库存、单据、退库、详情、管理中心及独立管理页
-frontend/src/api/     uni.request、令牌与 API 类型
-deployment/           Compose、HTTPS 代理、部署脚本与发布清单
-documents/            公共设计文档与工程管理说明
-```
+## 本地快速开始
 
-项目在一个 Git 仓库的 `main` 分支维护。克隆一次即可获取前端、后端、部署资源和公共文档。工作区边界和验证结果见 [PROJECT_STRUCTURE.md](documents/PROJECT_STRUCTURE.md)。
+需要 Python 3.11+ 和 Node.js 18+。以下 PowerShell 命令分别在两个终端执行，两个终端都从仓库根目录开始。
 
-## 前端菜单
-
-页面采用顶部标题、中间业务内容、底部四个固定入口：
-
-界面采用“轻甜专业”主题：奶油白背景、樱粉与淡紫点缀、深莓色主操作。库存助手形象用于工作台欢迎区；入库、出库、扫码和单据的业务状态仍通过文字及独立的成功、警告、错误色表达。
-
-| 底部入口 | 用途 |
-| --- | --- |
-| 工作台 | 常用操作、最近单据；管理员从这里进入管理中心 |
-| 业务 | 集中办理采购入库、领用出库、关联退库和库存调整 |
-| 库存 | 查询物资结存、酒水箱码余量和散瓶数量 |
-| 单据 | 按类型查询历史单据并查看详情 |
-
-管理员从工作台进入“管理中心”。物资、供应商和扫码规则分别在独立页面维护；用户管理归入“账号与权限”，与业务基础资料分开。
-
-关联退库从“业务”进入出库单筛选，选择原出库单后办理。库存调整从“业务”选择盘盈或盘亏，填写原因并生成调整单。
-
-## 本地运行后端
-
-需要 Python 3.11+。在 `backend/` 目录执行：
+### 1. 启动后端
 
 ```powershell
+Set-Location backend
 py -3.11 -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.lock
-$env:STOCKFLOW_DB_PATH = './data/stockflow.db'
+$env:STOCKFLOW_DB_PATH = './data/stockflow-dev.db'
 $env:STOCKFLOW_JWT_SECRET = ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N'))
 $env:STOCKFLOW_ADMIN_USERNAME = 'admin'
-$env:STOCKFLOW_ADMIN_PASSWORD = Read-Host '设置管理员初始密码（至少10位）'
+$env:STOCKFLOW_ADMIN_PASSWORD = Read-Host '设置管理员初始密码（10 到 256 个字符）'
 .\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --no-access-log
 ```
 
-Linux/macOS 用 `python3 -m venv .venv`、`source .venv/bin/activate`、`export 变量=值`，然后运行 `python -m uvicorn ...`。环境变量参考 [backend/.env.example](backend/.env.example)。首次启动仅当用户表为空时创建管理员；以后修改环境变量不会重置密码。数据库文件所在目录必须可写且持久化。
+Linux/macOS 使用 `python3 -m venv .venv` 创建虚拟环境，使用 `.venv/bin/python` 安装依赖和启动 Uvicorn，并通过 `export` 设置相同的环境变量。
 
-打开 `http://127.0.0.1:8000/docs` 可调试 API。示例请求见 [backend/docs/api-examples.md](backend/docs/api-examples.md)。对外部署必须经 HTTPS 代理，详见 [deployment/README.md](deployment/README.md)。
+示例使用独立的开发库 `backend/data/stockflow-dev.db`。后端在用户表为空时用初始密码创建管理员。再次启动时，已有管理员沿用数据库中的密码。完整配置项见 [后端环境模板](backend/.env.example)。
 
-### 本地 Docker Compose 启动（Windows）
+启动后打开 [Swagger UI](http://127.0.0.1:8000/docs)。接口契约以 FastAPI 生成的 [OpenAPI 文档](http://127.0.0.1:8000/openapi.json) 为准。
 
-把 [compose.yaml](deployment/compose.yaml) 和 [init-env.cmd](deployment/init-env.cmd) 放到已经导入后端镜像的电脑上。第一次执行 `.\init-env.cmd` 设置管理员初始密码，然后运行 `docker compose up -d`。也可以在项目的 `deployment/` 目录直接执行这两条命令。
+### 2. 启动 H5
 
-数据库保存在 `stockflow-data` 命名卷。首次部署、沿用旧容器数据和版本升级的完整步骤见 [Windows 部署说明](deployment/README.md#windows-使用-docker-compose)。
+```powershell
+Set-Location frontend
+npm ci
+$env:VITE_API_PROXY_TARGET = 'http://127.0.0.1:8000'
+npm run dev:h5
+```
 
-Linux 服务器使用 [Linux Compose 配置](deployment/linux/compose.yaml) 和 [初始化脚本](deployment/linux/init-env.sh)。数据库使用服务器上已有的 `stockflow-data` 卷，公网 HTTPS 访问通过 Caddy 转发。详见 [Linux 部署说明](deployment/README.md#linux-云服务器使用-docker-compose)。
+打开终端显示的本地地址，用 `admin` 和刚设置的密码登录。H5 开发服务通过 `/api` 代理访问本机后端。后续可以将代理目标写入 `frontend/.env`，重启开发服务后生效。浏览器扫码需要在 `localhost` 或 HTTPS 页面上开启摄像头权限。其他配置见 [前端环境模板](frontend/.env.example)。
 
-## 测试
+## 功能与操作入口
 
-在 `backend/` 安装开发依赖并运行：
+| 入口 | 功能 |
+| --- | --- |
+| 工作台 | 查看快捷操作和最近单据，管理员可进入管理中心 |
+| 业务 | 办理采购入库、领用出库、关联退库和盘盈盘亏 |
+| 库存 | 查询物资结存、完整箱、开箱余量和散瓶数量，按当前筛选导出库存 Excel |
+| 单据 | 按物资、供应商、领用公司、日期和箱码查询，批量导出筛选结果中的普通出入库单，也可在详情页导出单张普通出入库单 |
+
+- **库存登记**。用入库单建立初始库存。烟草支持手工数量录入和一物一码，酒水按箱码与散瓶登记。开箱后的余瓶仍绑定原箱码，散瓶独立计量。普通出入库支持相机连扫，保存单据后更新库存。[酒水箱码与散瓶规则](documents/design/alcohol-flow.md)
+- **领用与退库**。出库时选择领用公司，单据保存制单时的公司名称。退库从原出库单详情发起，数量以原单可退余量为准。盘点差异通过库存调整单登记，并填写原因。
+- **账号与权限**。管理员先在「组织机构」维护子公司，再在「用户管理」录入数字工号、姓名和所属公司。已有用户补录工号后可用工号和原密码登录，历史单据继续关联该用户。管理员可在单据详情删除误录单据并回退库存和编码状态，系统会检查关联退库及后续库存依赖。
+
+## 检查与构建
+
+后端在 `backend/` 中安装测试依赖并运行测试。测试使用临时 SQLite 数据库。
 
 ```powershell
 .\.venv\Scripts\python -m pip install -r requirements-dev.lock
 .\.venv\Scripts\python -m pytest -q
 ```
 
-测试使用各自的临时 SQLite 文件，覆盖多行事务、超库存回滚、并发出库、request_id 幂等、序列码及酒水箱码流转、部分出箱、散瓶校验、关联原单退库、库存调整、供应商快照、旧库迁移、扫码规则优先级、角色权限、账号停用和备份恢复。不会使用生产数据库。
+在 `frontend/` 安装依赖后，运行 `npm run type-check` 检查 TypeScript 类型。按目标平台执行构建。
 
-## 运行移动端
+| 目标 | 命令 | 后续步骤 |
+| --- | --- | --- |
+| H5 | `npm run build:h5` | 将静态文件部署到 Web 服务 |
+| 微信小程序 | `npm run build:mp-weixin` | 在微信开发者工具中导入产物，配置 `request` 和 `downloadFile` 合法域名 |
+| Android/iOS | `npm run build:app` | 使用 HBuilderX 运行到设备，通过签名和打包生成 APK 或 IPA |
 
-需要 Node.js 18+ 和 HBuilderX。`frontend/` 中执行：
+发布客户端前，在构建环境或 `frontend/.env` 设置 `VITE_API_BASE_URL`，指向设备可访问且信任的 HTTPS API 地址。变量留空时客户端沿用 [源码中的默认地址](frontend/src/api/defaults.ts)。原生 App 需在 HBuilderX 配置应用标识和签名，并在真机验证登录、相机扫码、出入库和 Excel 文件预览。
 
-```powershell
-npm ci
-npm run type-check
-npm run build:app
-```
+## 部署与升级
 
-`build:app` 只生成 uni-app App 源码编译产物，不生成 APK/IPA。打开 HBuilderX 导入 `frontend/`，在 `src/manifest.json` 设置实际 DCloud AppID、应用标识和签名信息，确认 Barcode 模块已启用，然后用“运行到手机或模拟器”验证相机扫码。发行 Android 包需配置 Android 签名并打包；iOS 需 Apple 开发者证书、描述文件以及 macOS/Xcode 离线打包环境或 HBuilderX 云打包。请在真实 Android/iOS 设备上分别验证登录、相机权限、扫码、两行出入库与超库存提示。本仓库不含证书，也不声称已生成安装包。
+Compose 启动前需准备对应标签的后端镜像，并用所在平台的初始化脚本生成或沿用 `stockflow.env`。数据库持久化在 `stockflow-data` 命名卷。Linux 配置挂载已有的外部卷，后端绑定本机端口，可通过 Caddy 提供 HTTPS。
 
-客户端默认连接 `https://fengjianren.xyz:8000`，可在构建前设置 `VITE_API_BASE_URL`，登录页输入工号或原账号及密码。令牌保存在 uni-app 本地存储，到期后重新登录。
+升级前备份 SQLite，核对镜像标签和数据库迁移版本，升级时保留现有配置和数据卷。[Windows 部署](deployment/README.md#windows-使用-docker-compose) · [Linux 部署](deployment/README.md#linux-云服务器使用-docker-compose) · [发布清单](deployment/release.yaml)
 
-**H5 开发联调**可在 `frontend/.env` 设置 `VITE_API_PROXY_TARGET=http://127.0.0.1:8000`，由 Vite 代理 `/api` 到本机后端。修改后重启 `npm run dev:h5`。未配置代理目标时使用 VITE_API_BASE_URL 或项目默认 HTTPS 地址。浏览器摄像头需要 HTTPS 或 localhost。
+## 目录与文档
 
-**Android/iOS 正式 App：** 使用受设备信任的 HTTPS API 地址。Android 9 及以上默认限制明文 HTTP；通过 HBuilderX 运行到设备后，再验证相机扫码和移动端网络。关于 Android 的限制可参考 [Android 网络安全配置](https://developer.android.com/privacy-and-security/security-config)。
-
-## 业务要点
-
-- 所有已登录用户看到同一库存。初始库存通过入库单建立，不能直接编辑余额。
-- 管理员在「基础资料 → 组织机构」维护子公司，再为用户录入纯数字工号、姓名和所属公司。已有用户可在「用户管理 → 编辑资料」补录信息，保存后使用工号和原密码登录，历史单据继续关联该用户。
-- 新建出库单时，从已启用的子公司中选择领用公司。单据保存制单时的公司名称，旧出库单继续显示原领用人。
-- `QUANTITY` 行手动输入正整数；扫码用于选择物资，可在多张单使用同一通用码。
-- 烟草 `SERIAL` 每件扫一个独立码。酒水统一使用“箱码＋散瓶”，每码代表一箱，每箱瓶数按物资维护，开箱余瓶仍绑定原箱码；普通入库散瓶数严格小于每箱瓶数，出库散瓶库存独立校验。详见 [酒水箱码规则](documents/design/alcohol-flow.md)。
-- 普通入库和出库单共用“相机连扫”。摄像头和逐条扫码结果在当前物资卡片内展开。App 端成功扫码短震，重复扫码长震。确认保存单据后更新库存。
-- 提交失败或网络超时后可重试。客户端保留该次 `request_id`，服务端在原子事务中保证同一请求只生成一张单据。
-- 管理员可在单据详情删除误录单据，库存和编码状态会随单据一并回退。有关联退库、后续编码流转或库存依赖时，系统会提示涉及的单据。领用后退回从原出库单详情发起。盘点差异通过库存调整单处理，并填写原因。
-- 客户端对管理员页面做入口控制，服务端对每个管理员接口独立检查权限。
-
-## 已验证与待真机验证
-
-后端自动化测试、前端 TypeScript 类型检查与 uni-app App 源码编译可在本地运行。相机、Android 安装包、iOS 安装包和实际 HTTPS 网络链路需要设备及打包证书继续验证。
+| 目录 | 内容与入口 |
+| --- | --- |
+| `backend/` | FastAPI、数据库迁移、事务、测试与备份脚本。[后端说明](backend/README.md) · [API 请求示例](backend/docs/api-examples.md) |
+| `frontend/` | uni-app 页面、扫码组件与 API 客户端。[前端说明](frontend/README.md) |
+| `deployment/` | Compose、Caddy、初始化和升级脚本。[部署手册](deployment/README.md) |
+| `documents/` | 系统设计、工程结构与业务规则。[公共文档索引](documents/README.md) · [系统设计](documents/design/SDD.md) |
