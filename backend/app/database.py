@@ -167,6 +167,11 @@ def initialize():
         if db.execute("PRAGMA user_version").fetchone()[0] < 5:
             _add_column(db, "documents", "recipient_company_id", "INTEGER REFERENCES departments(id)")
             db.execute("PRAGMA user_version = 5")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 6:
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS idx_docs_whole_outbound
+                          ON documents(source_document_id)
+                          WHERE kind='NORMAL' AND direction='OUT' AND source_document_id IS NOT NULL""")
+            db.execute("PRAGMA user_version = 6")
         count = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         if not count:
             username = os.getenv("STOCKFLOW_ADMIN_USERNAME", "admin").strip()

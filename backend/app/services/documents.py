@@ -3,9 +3,12 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 
+from fastapi import HTTPException
+from pydantic import ValidationError
+
 from ..database import connect, now, transaction
 from ..errors import fail
-from ..schemas import DocumentCreate
+from ..schemas import DocumentCreate, WholeOutboundCreate
 from .brand_codes import find_box, new_box_code, parse_brand_code, validate_box_brand
 from .companies import require_active_company
 
@@ -20,6 +23,11 @@ def detail(db: sqlite3.Connection, doc_id: int) -> dict | None:
     if not row:
         return None
     result = dict(row)
+    linked_outbound = None
+    if row["kind"] == "NORMAL" and row["direction"] == "IN":
+        linked_outbound = db.execute("""SELECT id,doc_no FROM documents WHERE source_document_id=?
+                                        AND kind='NORMAL' AND direction='OUT'""", (doc_id,)).fetchone()
+    result["linked_outbound"] = dict(linked_outbound) if linked_outbound else None
     items = db.execute("""SELECT i.id,i.product_id,i.quantity,i.loose_quantity,p.category,p.brand,p.name,
                                p.specification,p.unit,p.scan_mode
                         FROM document_items i JOIN products p ON p.id=i.product_id
@@ -57,6 +65,10 @@ def canonical_hash(body: DocumentCreate, operator_id: int) -> str:
     # Keep existing request hashes valid when retrying orders saved before company selection.
     if body.recipient_company_id is not None:
         data["recipient_company_id"] = body.recipient_company_id
+    return _hash_payload(data)
+
+
+def _hash_payload(data: dict) -> str:
     return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -213,8 +225,57 @@ def returnable(db: sqlite3.Connection, source_id: int) -> dict:
     return result
 
 
-def create_document(body: DocumentCreate, operator_id: int) -> dict:
-    request_hash = canonical_hash(body, operator_id)
+def _whole_outbound_body(db, source_id: int, body: WholeOutboundCreate) -> DocumentCreate:
+    source = detail(db, source_id)
+    if not source:
+        fail(404, "NOT_FOUND", "入库单不存在")
+    if source["kind"] != "NORMAL" or source["direction"] != "IN":
+        fail(422, "SOURCE_INVALID", "整单出库必须从采购入库单发起")
+    if linked := source["linked_outbound"]:
+        fail(409, "WHOLE_OUTBOUND_EXISTS", f"该入库单已生成出库单 {linked['doc_no']}")
+
+    items = []
+    for original in source["items"]:
+        serials = [row[0] for row in db.execute("""SELECT code_value FROM scan_events
+                   WHERE document_item_id=? AND code_kind='SERIAL' ORDER BY id""", (original["id"],))]
+        for code in serials:
+            if db.execute("""SELECT 1 FROM scan_events s JOIN document_items i ON i.id=s.document_item_id
+                             JOIN documents d ON d.id=i.document_id WHERE s.code_kind='SERIAL' AND s.code_value=?
+                             AND d.id>? AND d.kind='NORMAL' AND d.direction='IN' LIMIT 1""", (code, source_id)).fetchone():
+                fail(409, "SOURCE_SERIAL_RESTOCKED", f"独立编码 {code} 已在后续采购单重新入库")
+        item = {"product_id": original["product_id"], "quantity": original["quantity"]}
+        if original["category"] == "ALCOHOL":
+            boxes = [{"code_value": box["code_value"], "quantity": box["quantity"]} for box in original["boxes"]]
+            # 历史酒水的独立编码在迁移后对应每码一瓶的箱记录。
+            boxes.extend({"code_value": code, "quantity": 1} for code in serials)
+            for box in boxes:
+                code = box["code_value"]
+                if db.execute("""SELECT 1 FROM box_actions a JOIN document_items i ON i.id=a.document_item_id
+                                 JOIN documents d ON d.id=i.document_id WHERE a.code_value=?
+                                 AND d.id>? AND d.kind='NORMAL' AND d.direction='IN' LIMIT 1""", (code, source_id)).fetchone():
+                    fail(409, "SOURCE_BOX_RESTOCKED", f"箱码 {code} 已在后续采购单重新入库")
+            loose = original["loose_quantity"]
+            if not original["boxes"] and not loose:
+                loose = original["quantity"] - len(serials)
+            item.update(loose_quantity=loose, boxes=boxes)
+        else:
+            item["codes"] = serials
+        items.append(item)
+    try:
+        return DocumentCreate(request_id=body.request_id, direction="OUT", recipient_company_id=body.recipient_company_id,
+                              remark=body.remark, items=items)
+    except ValidationError:
+        fail(409, "SOURCE_ITEMS_INVALID", "原入库单明细不符合当前出库规则，无法整单出库")
+
+
+def create_document(body: DocumentCreate | WholeOutboundCreate, operator_id: int, *,
+                    source_inbound_id: int | None = None) -> dict:
+    if isinstance(body, WholeOutboundCreate):
+        request_hash = _hash_payload({"action": "whole-outbound", "source_inbound_id": source_inbound_id,
+                                      "operator_id": operator_id, "recipient_company_id": body.recipient_company_id,
+                                      "remark": body.remark or None})
+    else:
+        request_hash = canonical_hash(body, operator_id)
     with transaction() as db:
         prior = db.execute("SELECT id,request_hash FROM documents WHERE request_id=?", (str(body.request_id),)).fetchone()
         if prior:
@@ -224,6 +285,9 @@ def create_document(body: DocumentCreate, operator_id: int) -> dict:
         if db.execute("SELECT 1 FROM document_deletions WHERE request_id=?", (str(body.request_id),)).fetchone():
             fail(409, "DOCUMENT_DELETED", "此请求的单据已删除，请重新填写单据")
 
+        if isinstance(body, WholeOutboundCreate):
+            assert source_inbound_id is not None
+            body = _whole_outbound_body(db, source_inbound_id, body)
         supplier = None
         recipient = body.recipient
         company_id = None
@@ -261,22 +325,28 @@ def create_document(body: DocumentCreate, operator_id: int) -> dict:
                         fail(409, "RETURN_EXCEEDED", "退库数量超过原单未退数量")
                     if product["scan_mode"] == "SERIAL" and (set(item.codes) - set(available["codes"])):
                         fail(409, "RETURN_CODE", "退库编码不属于原单未退编码")
-            if product["category"] == "ALCOHOL":
-                validated.append(_validate_alcohol(db, body, item, product, seen_box_codes, seen_serials, available))
-            else:
-                if product["scan_mode"] == "SERIAL":
-                    for code in item.codes:
-                        if code in seen_serials or code in seen_box_codes:
-                            fail(422, "DUPLICATE_SERIAL", "同张单据不能重复独立编码")
-                        seen_serials.add(code)
-                validated.append(_validate_tobacco(db, body, item, product))
+            try:
+                if product["category"] == "ALCOHOL":
+                    validated.append(_validate_alcohol(db, body, item, product, seen_box_codes, seen_serials, available))
+                else:
+                    if product["scan_mode"] == "SERIAL":
+                        for code in item.codes:
+                            if code in seen_serials or code in seen_box_codes:
+                                fail(422, "DUPLICATE_SERIAL", "同张单据不能重复独立编码")
+                            seen_serials.add(code)
+                    validated.append(_validate_tobacco(db, body, item, product))
+            except HTTPException as error:
+                if source_inbound_id is not None:
+                    name = f"{product['brand']} {product['name']} · {product['specification']}"
+                    fail(error.status_code, error.detail["code"], f"{name}：{error.detail['message']}")
+                raise
 
         created = now()
         doc_id = db.execute("""INSERT INTO documents(doc_no,request_id,request_hash,direction,kind,source_document_id,
                                operator_id,supplier_id,supplier_name,recipient,recipient_company_id,remark,created_at)
                                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                             ("PENDING-" + str(body.request_id), str(body.request_id), request_hash, body.direction,
-                             body.kind, body.source_document_id, operator_id, supplier["id"] if supplier else None,
+                             body.kind, source_inbound_id or body.source_document_id, operator_id, supplier["id"] if supplier else None,
                              supplier["name"] if supplier else None, recipient, company_id, body.remark, created)).lastrowid
         prefix = "TK" if body.kind == "RETURN" else ("ZR" if body.direction == "IN" else "ZC") if body.kind == "ADJUST" else ("RK" if body.direction == "IN" else "CK")
         doc_no = prefix + created[:10].replace("-", "") + f"{doc_id:06d}"
@@ -437,10 +507,12 @@ def delete_document(doc_id: int, operator_id: int):
             if db.execute("SELECT 1 FROM document_deletions WHERE document_id=?", (doc_id,)).fetchone():
                 return
             fail(404, "NOT_FOUND", "单据不存在")
-        dependent = db.execute("SELECT doc_no FROM documents WHERE source_document_id=? ORDER BY id DESC LIMIT 1",
+        dependent = db.execute("SELECT doc_no,kind FROM documents WHERE source_document_id=? ORDER BY id DESC LIMIT 1",
                                (doc_id,)).fetchone()
         if dependent:
-            fail(409, "DELETE_RETURN_EXISTS", f"请先处理关联退库单 {dependent['doc_no']}")
+            if dependent["kind"] == "RETURN":
+                fail(409, "DELETE_RETURN_EXISTS", f"请先处理关联退库单 {dependent['doc_no']}")
+            fail(409, "DELETE_OUTBOUND_EXISTS", f"请先处理关联出库单 {dependent['doc_no']}")
         items = db.execute("""SELECT i.*,p.category,p.name,p.stock_qty,p.loose_qty
                               FROM document_items i JOIN products p ON p.id=i.product_id WHERE i.document_id=?""",
                            (doc_id,)).fetchall()

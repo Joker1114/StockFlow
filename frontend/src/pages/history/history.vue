@@ -239,7 +239,8 @@ onReachBottom(() => load())
     <view v-for="d in items" :key="d.id" class="card record-card" @click="go('detail/detail?id='+d.id)">
       <view class="row"><text class="doc-no">{{ d.doc_no }}</text><text class="pill" :class="d.direction==='IN'?'pill-in':'pill-out'">{{ d.kind==='RETURN'?'退库':d.kind==='ADJUST'?(d.direction==='IN'?'盘盈调整':'盘亏调整'):d.direction==='IN'?'入库':'出库' }}</text></view>
       <view class="muted record-time">{{ localTime(d.created_at, beijingOffsetMinutes) }} · {{ d.operator_name }}</view>
-      <view v-if="d.source_document_id || d.supplier_name || d.recipient || d.kind==='ADJUST'" class="record-extra">{{ d.source_document_id?'原出库单：'+d.source_document_no:d.supplier_name?'供应商：'+d.supplier_name:d.kind==='ADJUST'?'原因：'+d.remark:(d.recipient_company_id?'领用公司：':'历史领用人：')+d.recipient }}</view>
+      <view v-if="d.source_document_id" class="record-extra">{{ d.kind==='RETURN'?'原出库单':'原入库单' }}：{{ d.source_document_no }}</view>
+      <view v-if="d.kind!=='RETURN' && (d.supplier_name || d.recipient || d.kind==='ADJUST')" class="record-extra">{{ d.supplier_name?'供应商：'+d.supplier_name:d.kind==='ADJUST'?'原因：'+d.remark:(d.recipient_company_id?'领用公司：':'历史领用人：')+d.recipient }}</view>
     </view>
     <view v-if="items.length" class="muted count">{{ loading?'加载中…':`已显示 ${items.length} / ${total}` }}<view v-if="loadError" class="reset-filter" @click="load()">加载更多失败，点击重试</view></view>
     <ContinuousScanner v-if="boxScannerOpen" single :process-code="searchBox" @close="boxScannerOpen = false" />

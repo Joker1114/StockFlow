@@ -12,8 +12,9 @@ from .auth import USER_PROFILE, admin, current_user, hash_password, make_token, 
 from .config import jwt_secret, token_hours
 from .database import connect, initialize, now, transaction
 from .errors import fail
-from .schemas import (CompanyCreate, CompanyPatch, DocumentCreate, Login, ProductCreate, ProductPatch, RuleCreate,
-                      ScanResolve, SupplierCreate, SupplierPatch, UserCreate, UserPatch)
+from .schemas import (CompanyCreate, CompanyPatch, DocumentCreate, DocumentDetail, DocumentReference, Login, ProductCreate,
+                      ProductPatch, RuleCreate, ScanResolve, SupplierCreate, SupplierPatch, UserCreate, UserPatch,
+                      WholeOutboundCreate)
 from .services.brand_codes import configured_brand, find_box, new_box_code, parse_brand_code, validate_box_brand
 from .services.companies import require_active_company
 from .services.documents import create_document, delete_document, detail, document_filter_options, list_documents, returnable
@@ -315,7 +316,7 @@ def document_excel(doc_id: int, user: dict = Depends(current_user)):
     return export_documents(doc_id=doc_id)
 
 
-@app.get("/api/documents/{doc_id}")
+@app.get("/api/documents/{doc_id}", response_model=DocumentDetail)
 def document(doc_id: int, user: dict = Depends(current_user)):
     db = connect()
     try:
@@ -332,6 +333,12 @@ def document(doc_id: int, user: dict = Depends(current_user)):
 def remove_document(doc_id: int, user: dict = Depends(admin)):
     delete_document(doc_id, user["id"])
     return Response(status_code=204)
+
+
+@app.post("/api/documents/{doc_id}/whole-outbound", response_model=DocumentReference, status_code=201)
+def document_whole_outbound(doc_id: int, body: WholeOutboundCreate, user: dict = Depends(current_user)):
+    """按采购入库单全部明细出库，并返回关联出库单。"""
+    return create_document(body, user["id"], source_inbound_id=doc_id)
 
 
 @app.get("/api/documents/{doc_id}/returnable")

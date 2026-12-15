@@ -533,6 +533,106 @@ def test_concurrent_stock_and_request_id(client):
     assert ids[0] == ids[1]
 
 
+def test_whole_outbound_copies_all_inbound_items_and_links_documents(client):
+    h = auth(client)
+    assert client.post("/api/users", headers=h, json=user_data("120", "staff-password-120")).status_code == 201
+    staff = auth(client, "120", "staff-password-120")
+    quantity = product(client, h, "整单烟草")
+    serial = product(client, h, "独立码烟草", "SERIAL")
+    alcohol = product(client, h, "整单酒水", category="ALCOHOL", brand="茅台")
+    receipt = doc(client, staff, "IN", [item(quantity, 8), item(serial, 1, ["WHOLE-SERIAL"]),
+                                       alcohol_item(alcohol, 2, [{"code_value": "https://j.imt519.cn/q?c=123456"}])])
+    assert receipt.status_code == 201, receipt.text
+    source = receipt.json()
+    source_path = f"/api/documents/{source['id']}"
+    path = source_path + "/whole-outbound"
+    body = {"request_id": str(uuid4()), "recipient_company_id": 1, "remark": " 整单领用 "}
+    assert client.post(path, json=body).status_code == 401
+    assert client.post(path, headers=staff, json={**body, "items": [item(quantity, 1)]}).status_code == 422
+    result = client.post(path, headers=staff, json=body)
+    assert result.status_code == 201, result.text
+    linked = result.json()
+    assert client.post(path, headers=staff, json=body).json() == linked
+    assert client.post(path, headers=staff, json={**body, "remark": "其他"}).json()["detail"]["code"] == "REQUEST_ID_CONFLICT"
+    assert client.get(source_path, headers=staff).json()["linked_outbound"] == linked
+
+    issued_path = f"/api/documents/{linked['id']}"
+    issued = client.get(issued_path, headers=staff).json()
+    assert (issued["kind"], issued["direction"], issued["source_document_no"]) == ("NORMAL", "OUT", source["doc_no"])
+    assert (issued["recipient"], issued["remark"], issued["operator_name"]) == ("默认子公司", "整单领用", "测试员工")
+    lines = {line["product_id"]: line for line in issued["items"]}
+    assert lines[quantity]["quantity"] == 8
+    assert lines[serial]["codes"] == ["WHOLE-SERIAL"]
+    assert lines[alcohol]["loose_quantity"] == 2
+    assert [(box["code_value"], box["quantity"], box["remaining_after"]) for box in lines[alcohol]["boxes"]] == [("123456", 6, 0)]
+    assert {row["stock_qty"] for row in client.get("/api/products", headers=staff).json()} == {0}
+    assert client.get(issued_path + "/returnable", headers=staff).status_code == 200
+    assert client.delete(source_path, headers=h).json()["detail"]["code"] == "DELETE_OUTBOUND_EXISTS"
+    assert client.delete(issued_path, headers=h).status_code == 204
+    assert client.get(source_path, headers=h).json()["linked_outbound"] is None
+    assert client.post(path, headers=staff, json=body).json()["detail"]["code"] == "DOCUMENT_DELETED"
+    assert client.post(path, headers=staff, json={**body, "request_id": str(uuid4())}).status_code == 201
+
+
+def test_whole_outbound_rejects_partial_box_atomically(client):
+    h = auth(client)
+    tobacco = product(client, h, "仍有库存")
+    alcohol = product(client, h, "已开箱", category="ALCOHOL")
+    received = doc(client, h, "IN", [item(tobacco, 3), alcohol_item(alcohol, 1, [{"code_value": "PARTIAL-BOX"}])])
+    assert received.status_code == 201
+    taken = doc(client, h, "OUT", [alcohol_item(alcohol, 0, [{"code_value": "PARTIAL-BOX", "quantity": 1}])])
+    assert taken.status_code == 201
+    source_path = f"/api/documents/{received.json()['id']}"
+    payload = {"request_id": str(uuid4()), "recipient_company_id": 1}
+    rejected = client.post(source_path + "/whole-outbound", headers=h, json=payload)
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"]["code"] == "BOX_INSUFFICIENT"
+    assert client.get(source_path, headers=h).json()["linked_outbound"] is None
+    assert client.get("/api/documents", headers=h).json()["total"] == 2
+    assert {row["id"]: row["stock_qty"] for row in client.get("/api/products", headers=h).json()} == {tobacco: 3, alcohol: 6}
+    not_inbound = client.post(f"/api/documents/{taken.json()['id']}/whole-outbound", headers=h, json=payload)
+    assert not_inbound.status_code == 422
+
+
+@pytest.mark.parametrize("category,expected", [("TOBACCO", "SOURCE_SERIAL_RESTOCKED"), ("ALCOHOL", "SOURCE_BOX_RESTOCKED")])
+def test_whole_outbound_rejects_code_reused_on_later_purchase(client, category, expected):
+    h = auth(client)
+    product_id = product(client, h, "重复使用编码", "SERIAL", category)
+    code = "RESTOCKED-CODE"
+    if category == "TOBACCO":
+        inbound = outbound = item(product_id, 1, [code])
+    else:
+        inbound = alcohol_item(product_id, 0, [{"code_value": code}])
+        outbound = alcohol_item(product_id, 0, [{"code_value": code, "quantity": 6}])
+    first = doc(client, h, "IN", [inbound])
+    assert first.status_code == 201
+    assert doc(client, h, "OUT", [outbound]).status_code == 201
+    latest = doc(client, h, "IN", [inbound])
+    assert latest.status_code == 201
+    payload = {"request_id": str(uuid4()), "recipient_company_id": 1}
+    rejected = client.post(f"/api/documents/{first.json()['id']}/whole-outbound", headers=h, json=payload)
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"]["code"] == expected
+    assert client.post(f"/api/documents/{latest.json()['id']}/whole-outbound", headers=h, json=payload).status_code == 201
+
+
+def test_whole_outbound_concurrent_requests_create_one_document(client):
+    h = auth(client)
+    product_id = product(client, h, "整单并发")
+    source = doc(client, h, "IN", [item(product_id, 5)]).json()
+    assert doc(client, h, "IN", [item(product_id, 5)]).status_code == 201
+
+    def issue(_):
+        return client.post(f"/api/documents/{source['id']}/whole-outbound", headers=h,
+                           json={"request_id": str(uuid4()), "recipient_company_id": 1})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = sorted(pool.map(issue, range(2)), key=lambda result: result.status_code)
+    assert [result.status_code for result in results] == [201, 409]
+    assert results[1].json()["detail"]["code"] == "WHOLE_OUTBOUND_EXISTS"
+    assert client.get("/api/products", headers=h).json()[0]["stock_qty"] == 5
+
+
 def test_serial_flow_and_rules(client):
     h = auth(client)
     p = product(client, h, "独立码", "SERIAL")
@@ -875,8 +975,9 @@ def test_box_concurrency_and_atomic_rollback(client):
 
 def test_existing_serial_alcohol_migrates_without_changing_balance(tmp_path, monkeypatch):
     import sqlite3
-    from app.database import connect, initialize
-    from app.services.documents import delete_document
+    from app.database import connect, initialize, now, transaction
+    from app.schemas import WholeOutboundCreate
+    from app.services.documents import create_document, delete_document
 
     path = tmp_path / "old.db"
     monkeypatch.setenv("STOCKFLOW_DB_PATH", str(path))
@@ -907,6 +1008,12 @@ def test_existing_serial_alcohol_migrates_without_changing_balance(tmp_path, mon
         assert db.execute("SELECT COUNT(*) FROM box_units").fetchone()[0] == 2
     finally:
         db.close()
+    with transaction() as db:
+        company_id = db.execute("INSERT INTO departments(name, created_at) VALUES(?,?)", ("历史单据领用公司", now())).lastrowid
+    issued = create_document(WholeOutboundCreate(request_id=uuid4(), recipient_company_id=company_id), 1, source_inbound_id=1)
+    assert issued["source_document_no"] == "RKold"
+    assert [(box["code_value"], box["quantity"]) for box in issued["items"][0]["boxes"]] == [("OLD-A", 1), ("OLD-B", 1)]
+    delete_document(issued["id"], 1)
     delete_document(1, 1)
     db = connect()
     try:

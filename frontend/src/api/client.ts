@@ -7,8 +7,9 @@ export type Supplier = { id:number; name:string; is_active:number }
 export type BoxRecord = { code_value:string; direction:'IN'|'OUT'; quantity:number; capacity:number; remaining_after:number }
 export type DocItem = { id:number; product_id:number; quantity:number; loose_quantity:number; codes:string[]; boxes:BoxRecord[]; brand:string; name:string; specification:string; unit:string; scan_mode:string }
 export type DocumentKind = 'NORMAL'|'RETURN'|'ADJUST'
-export type Document = { id:number; doc_no:string; direction:'IN'|'OUT'; kind:DocumentKind; source_document_id:number|null; source_document_no:string|null; supplier_id:number|null; supplier_name:string|null; recipient:string|null; recipient_company_id:number|null; remark:string|null; created_at:string; operator_name:string; items:DocItem[] }
-export type DocSummary = Omit<Document,'items'>
+export type DocumentReference = { id:number; doc_no:string }
+export type Document = { id:number; doc_no:string; direction:'IN'|'OUT'; kind:DocumentKind; source_document_id:number|null; source_document_no:string|null; supplier_id:number|null; supplier_name:string|null; recipient:string|null; recipient_company_id:number|null; remark:string|null; created_at:string; operator_name:string; items:DocItem[]; linked_outbound:DocumentReference|null }
+export type DocSummary = Omit<Document,'items'|'linked_outbound'>
 export type ReturnableItem = {product_id:number;category:'TOBACCO'|'ALCOHOL';brand:string;name:string;specification:string;unit:string;scan_mode:'QUANTITY'|'SERIAL';quantity:number;loose_quantity:number;boxes:{code_value:string;quantity:number}[];codes:string[]}
 export type Returnable = {source_document_id:number;source_document_no:string;recipient:string|null;recipient_company_id:number|null;items:ReturnableItem[]}
 export type Rule = { id:number; product_id:number; match_type:'EXACT'|'PREFIX'; match_value:string; is_active:number }
@@ -23,6 +24,13 @@ const tokenKey = 'stockflow_token'
 export const getToken = () => String(uni.getStorageSync(tokenKey) || '')
 export const setToken = (value:string) => uni.setStorageSync(tokenKey, value)
 export const clearToken = () => uni.removeStorageSync(tokenKey)
+
+export function createRequestId() {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, character => {
+    const value = Math.floor(Math.random() * 16)
+    return (character === 'x' ? value : (value & 3) | 8).toString(16)
+  })
+}
 
 export function message(error:unknown):string {
   return error instanceof Error ? error.message : '请求失败'

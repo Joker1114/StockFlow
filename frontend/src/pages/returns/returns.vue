@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { onBackPress, onHide, onLoad, onUnload } from '@dcloudio/uni-app'
-import { api, message, resolveCode, type Document, type Returnable, type ReturnableItem } from '@/api/client'
+import { api, createRequestId, message, resolveCode, type Document, type Returnable, type ReturnableItem } from '@/api/client'
 import AppShell from '@/components/AppShell.vue'
 import ContinuousScanner from '@/components/ContinuousScanner.vue'
 
@@ -104,12 +104,6 @@ function toggleCode(item:ReturnableItem,code:string) {
   if (index>=0) codes.splice(index,1)
   else codes.push(code)
 }
-function uuid() {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{
-    const n=Math.floor(Math.random()*16)
-    return (c==='x'?n:(n&3|8)).toString(16)
-  })
-}
 async function submit() {
   if (saving.value || !source.value) return
   if (!reason.value.trim()) return uni.showToast({title:'请填写退库原因',icon:'none'})
@@ -139,7 +133,7 @@ async function submit() {
     content:`关联 ${source.value?.source_document_no}，退回 ${items.length} 款物资，确认后不可修改`,
     success:r=>resolve(r.confirm),fail:()=>resolve(false)}))
   if (!confirmed) return
-  if (!requestId.value) requestId.value=uuid()
+  if (!requestId.value) requestId.value=createRequestId()
   saving.value=true
   try {
     const saved=await api<Document>('/documents','POST',{request_id:requestId.value,kind:'RETURN',direction:'IN',

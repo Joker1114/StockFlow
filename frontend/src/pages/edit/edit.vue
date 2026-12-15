@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { onBackPress, onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app'
-import { api, message, productName, resolveCode, type Company, type Document, type Product, type ScanResolution, type Supplier } from '@/api/client'
+import { api, createRequestId, message, productName, resolveCode, type Company, type Document, type Product, type ScanResolution, type Supplier } from '@/api/client'
 import AppShell from '@/components/AppShell.vue'
 import ContinuousScanner from '@/components/ContinuousScanner.vue'
 import InlineScanner from '@/components/InlineScanner.vue'
@@ -271,12 +271,6 @@ function totalPreview(line:Line) {
   return loose+(direction.value==='IN' && kind.value==='NORMAL'?line.boxes.length*product.bottles_per_box:
     line.boxes.reduce((sum,box)=>sum+(Number(box.quantity)||0),0))
 }
-function uuid() {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{
-    const n=Math.floor(Math.random()*16)
-    return (c==='x'?n:(n&3|8)).toString(16)
-  })
-}
 async function submit() {
   if (saving.value) return
   if (kind.value==='NORMAL' && direction.value==='IN' && !supplierId.value) return uni.showToast({title:'请选择供应商',icon:'none'})
@@ -321,7 +315,7 @@ async function submit() {
     content:`${actionName} ${items.length} 行物资，确认后不可修改`,
     success:r=>resolve(r.confirm),fail:()=>resolve(false)}))
   if (!confirmed) return
-  if (!requestId.value) requestId.value=uuid()
+  if (!requestId.value) requestId.value=createRequestId()
   saving.value=true
   try {
     const saved=await api<Document>('/documents','POST',{request_id:requestId.value,direction:direction.value,kind:kind.value,

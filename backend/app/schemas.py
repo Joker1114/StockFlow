@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from .config import MIN_PASSWORD_LENGTH
 
@@ -188,3 +188,57 @@ class DocumentCreate(BaseModel):
         if sum(len(item.codes) + len(item.boxes) for item in self.items) > 500:
             raise ValueError("单据扫码数最多 500")
         return self
+
+
+class WholeOutboundCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: UUID
+    recipient_company_id: int = Field(gt=0)
+    remark: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
+
+
+class DocumentReference(BaseModel):
+    id: int
+    doc_no: str
+
+
+class DocumentBoxDetail(BaseModel):
+    code_value: str
+    direction: Literal["IN", "OUT"]
+    quantity: int
+    capacity: int
+    remaining_after: int
+
+
+class DocumentItemDetail(BaseModel):
+    id: int
+    product_id: int
+    quantity: int
+    loose_quantity: int
+    category: Literal["TOBACCO", "ALCOHOL"]
+    brand: str
+    name: str
+    specification: str
+    unit: str
+    scan_mode: Literal["QUANTITY", "SERIAL"]
+    codes: list[str]
+    boxes: list[DocumentBoxDetail]
+
+
+class DocumentDetail(DocumentReference):
+    request_id: str
+    direction: Literal["IN", "OUT"]
+    kind: Literal["NORMAL", "RETURN", "ADJUST"]
+    source_document_id: int | None
+    source_document_no: str | None
+    linked_outbound: DocumentReference | None
+    supplier_id: int | None
+    supplier_name: str | None
+    recipient: str | None
+    recipient_company_id: int | None
+    remark: str | None
+    created_at: str
+    operator_id: int
+    operator_name: str
+    items: list[DocumentItemDetail]
