@@ -152,10 +152,12 @@ def export_documents(direction: str | None = None, product_id: int | None = None
         return _download(buffer, filename)
 
 
-def export_stock(category: str | None, q: str | None) -> Response:
+def export_stock(category: str | None, q: str | None, *, in_stock: bool = False) -> Response:
     with closing(connect()) as db, BytesIO() as buffer:
         db.execute("BEGIN")
         products = list_products(db, category, include_inactive=True)
+        if in_stock:
+            products = [p for p in products if p["stock_qty"] > 0]
         if q and (keyword := q.strip().lower()):
             products = [p for p in products if keyword in f"{p['brand']} {p['name']} · {p['specification']}".lower()]
         alcohol = {p["id"]: p for p in products if p["category"] == "ALCOHOL"}

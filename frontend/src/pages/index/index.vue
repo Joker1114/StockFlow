@@ -40,7 +40,7 @@ onShow(async () => {
     documentCount.value=documents.total
   } catch (error) { uni.showToast({title:message(error),icon:'none'}) }
   if (!authenticated) return
-  try {stockedCount.value=(await api<Product[]>('/products')).filter(p=>p.stock_qty>0).length}
+  try {stockedCount.value=(await api<Product[]>('/products?include_inactive=true')).filter(p=>p.stock_qty>0).length}
   catch {stockedCount.value=null}
 })
 function logout() {
@@ -58,7 +58,13 @@ function logout() {
         <view class="welcome-note">库存与单据，一眼就清楚</view></view>
       <view class="mascot-wrap"><StockAssistant /></view>
     </view>
-    <view class="summary-grid"><view class="summary-card"><text>在库物资</text><view>{{ stockedCount ?? '—' }}<text v-if="stockedCount!==null"> 种</text></view></view><view class="summary-card"><text>累计单据</text><view>{{ documentCount ?? '—' }}<text v-if="documentCount!==null"> 笔</text></view></view></view>
+    <view class="summary-grid">
+      <button class="summary-card stocked-card" @click="go('stock/stock?in_stock=true')">
+        <view class="stat-heading"><text>在库物资</text><text class="stat-arrow">›</text></view>
+        <view class="stat-value">{{ stockedCount ?? '—' }}<text v-if="stockedCount!==null"> 种</text></view>
+      </button>
+      <view class="summary-card"><view class="stat-heading">累计单据</view><view class="stat-value">{{ documentCount ?? '—' }}<text v-if="documentCount!==null"> 笔</text></view></view>
+    </view>
     <view class="row section-heading"><view class="section-title">常用操作</view><text class="more-link" @click="go('work/work')">全部业务 ›</text></view>
     <view class="quick-grid">
       <view class="quick-card" @click="go('edit/edit?direction=IN')"><view class="quick-icon in-icon">↓</view><view class="quick-name">新建入库单</view><view class="quick-note">扫码或填写数量入库</view><text class="quick-arrow">›</text></view>
@@ -81,7 +87,9 @@ function logout() {
 .welcome-title{font-size:37rpx;font-weight:750;margin:17rpx 0 10rpx;overflow-wrap:anywhere;line-height:1.3}
 .welcome-note{font-size:23rpx;color:var(--sf-subtext)}
 .mascot-wrap{position:absolute;right:10rpx;bottom:-13rpx;z-index:1}
-.summary-grid{display:flex;gap:17rpx;margin-top:19rpx}.summary-card{flex:1;background:var(--sf-card);border:1rpx solid var(--sf-border);border-radius:19rpx;padding:18rpx 25rpx;box-shadow:0 5rpx 20rpx rgba(87,43,75,.035)}.summary-card>text{font-size:22rpx;color:var(--sf-subtext)}.summary-card>view{font-size:35rpx;font-weight:750;margin-top:4rpx}.summary-card>view text{font-size:22rpx;font-weight:500}
+.summary-grid{display:flex;gap:17rpx;margin-top:19rpx}.summary-card{flex:1;min-width:0;background:var(--sf-card);border:1rpx solid var(--sf-border);border-radius:19rpx;padding:18rpx 25rpx;box-shadow:0 5rpx 20rpx rgba(87,43,75,.035)}
+.stocked-card{margin:0;text-align:left;line-height:inherit;color:var(--sf-text)}.stocked-card::after{border:0}
+.stat-heading{display:flex;justify-content:space-between;align-items:center;font-size:22rpx;color:var(--sf-subtext);line-height:32rpx}.stat-arrow{color:var(--sf-primary);font-size:32rpx;font-weight:600;line-height:1}.stat-value{font-size:35rpx;font-weight:750;margin-top:4rpx;line-height:1.5}.stat-value text{font-size:22rpx;font-weight:500}
 .quick-grid{display:flex;gap:18rpx}
 .quick-card{position:relative;flex:1;min-width:0;background:var(--sf-card);border:1rpx solid var(--sf-border);border-radius:20rpx;padding:25rpx 22rpx 30rpx;box-shadow:0 5rpx 20rpx rgba(87,43,75,.04)}
 .quick-icon{width:64rpx;height:64rpx;border-radius:17rpx;display:flex;align-items:center;justify-content:center;font-size:42rpx;font-weight:400;margin-bottom:23rpx}

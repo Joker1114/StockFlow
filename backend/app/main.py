@@ -92,8 +92,9 @@ def products(category: str | None = None, q: str | None = Query(default=None, ma
 
 @app.get("/api/stock/export.xlsx")
 def stock_excel(category: Literal["TOBACCO", "ALCOHOL"] | None = None,
-                q: str | None = Query(None, max_length=200), user: dict = Depends(current_user)):
-    return export_stock(category, q)
+                q: str | None = Query(None, max_length=200), in_stock: bool = False,
+                user: dict = Depends(current_user)):
+    return export_stock(category, q, in_stock=in_stock)
 
 
 @app.post("/api/products", status_code=201)

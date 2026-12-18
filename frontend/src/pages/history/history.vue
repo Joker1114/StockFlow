@@ -29,6 +29,7 @@ const endDate = ref('')
 const boxScannerOpen = ref(false)
 const boxCode = ref('')
 const productId = ref(0)
+const sourceProductId = ref(0)
 const supplierId = ref(0)
 const loadingOptions = ref(false)
 const optionsError = ref('')
@@ -64,7 +65,13 @@ async function loadOptions() {
   try {
     const scope = outboundOnly.value ? '?outbound_only=true' : ''
     const data = await api<FilterOptions>(`/documents/filter-options${scope}`)
-    productOptions.value = [{id:0,label:'全部物资'}, ...data.products.map(p=>({id:p.id,label:productName(p)}))]
+    const options = [{id:0,label:'全部物资'}, ...data.products.map(p=>({id:p.id,label:productName(p)}))]
+    if (sourceProductId.value && !options.some(option=>option.id===sourceProductId.value)) {
+      const products = await api<Product[]>('/products?include_inactive=true').catch(() => [])
+      const product = products.find(p=>p.id===sourceProductId.value)
+      options.push({id:sourceProductId.value,label:product?productName(product):`物资 #${sourceProductId.value}`})
+    }
+    productOptions.value = options
     supplierOptions.value = [{id:0,label:'全部供应商'}, ...data.suppliers.map(s=>({id:s.id,label:s.name}))]
     companyOptions.value = [{id:0,label:'全部公司'}, ...(data.companies ?? []).map(c=>({id:c.id,label:c.name}))]
   } catch (error) {
@@ -144,6 +151,12 @@ function clearFilters() {
 onLoad(options => {
   returnMode.value = options?.mode === 'return'
   outboundOnly.value = returnMode.value || options?.filter === 'OUT'
+  const requestedProduct = Number(options?.product_id)
+  if (Number.isSafeInteger(requestedProduct) && requestedProduct > 0) {
+    sourceProductId.value = requestedProduct
+    productId.value = requestedProduct
+    productOptions.value.push({id:requestedProduct,label:`物资 #${requestedProduct}`})
+  }
 })
 onShow(() => {
   loadOptions()
@@ -161,7 +174,7 @@ onReachBottom(() => load())
 </script>
 
 <template>
-  <AppShell title="单据记录" subtitle="追踪每一笔出入库" active="history">
+  <AppShell title="单据记录" subtitle="追踪每一笔出入库" active="history" :back="sourceProductId>0">
     <view v-if="returnMode" class="return-guide"><view class="return-guide-title">选择原出库单</view><view>打开单据详情，点击“按此单退库”。退库数量以原单可退余量为准。</view></view>
     <view class="card filter-panel">
       <view class="row filter-controls">

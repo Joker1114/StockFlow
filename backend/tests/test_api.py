@@ -176,6 +176,32 @@ def test_stock_excel_matches_category_search_and_remaining_boxes(client):
     assert workbook["箱码余量"].max_row == 1
 
 
+def test_stock_excel_only_in_stock_includes_inactive_products(client):
+    h = auth(client)
+    stocked_alcohol = product(client, h, "在库酒", "SERIAL", "ALCOHOL")
+    stocked_tobacco = product(client, h, "在库烟")
+    depleted = product(client, h, "清空酒", "SERIAL", "ALCOHOL")
+    never_stocked = product(client, h, "未入库")
+    assert doc(client, h, "IN", [alcohol_item(stocked_alcohol, 0, [{"code_value": "REMAINING"}]),
+                                  alcohol_item(depleted, 0, [{"code_value": "DEPLETED"}]),
+                                  item(stocked_tobacco, 3)]).status_code == 201
+    assert doc(client, h, "OUT", [alcohol_item(depleted, 0, [{"code_value": "DEPLETED", "quantity": 6}])]).status_code == 201
+    assert client.patch(f"/api/products/{stocked_alcohol}", headers=h, json={"is_active": False}).status_code == 200
+
+    rows = client.get("/api/products?include_inactive=true", headers=h).json()
+    assert {row["id"] for row in rows if row["stock_qty"] > 0} == {stocked_alcohol, stocked_tobacco}
+    assert {row["id"] for row in rows if row["stock_qty"] == 0} == {depleted, never_stocked}
+    path = "/api/stock/export.xlsx"
+    workbook = exported_workbook(client, path + "?in_stock=true", h)
+    assert {row[2]: row[5] for row in list(workbook["当前库存"].values)[1:]} == {"在库酒": 6, "在库烟": 3}
+    assert {row[3] for row in list(workbook["箱码余量"].values)[1:]} == {"REMAINING"}
+    workbook = exported_workbook(client, path + "?in_stock=true&category=ALCOHOL&q=标准", h)
+    assert list(workbook["当前库存"].values)[1][2:] == ("在库酒", "标准", "瓶", 6, 0, 1, 0, 6, "已停用")
+    assert workbook["当前库存"].max_row == 2
+    workbook = exported_workbook(client, path, h)
+    assert workbook["当前库存"].max_row == 5
+
+
 def test_user_creation_and_reset_accept_ten_character_passwords(client):
     h = auth(client)
     credentials = {"username": "002", "password": "1234567890"}
